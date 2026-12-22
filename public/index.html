@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pusoy Dos Online</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1a472a; color: white; margin: 0; padding: 20px; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    .table { background: #0d2818; border-radius: 20px; padding: 30px; min-height: 500px; position: relative; box-shadow: inset 0 0 40px rgba(0,0,0,0.5); }
+    .hand { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 20px 0; min-height: 120px; }
+    .card { width: 70px; height: 100px; background: white; color: black; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 20px; cursor: pointer; border: 3px solid transparent; user-select: none; box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
+    .card.selected { border-color: gold; transform: translateY(-15px); }
+    .card.red { color: #c00; }
+    .controls { text-align: center; margin: 15px 0; }
+    button { padding: 10px 20px; font-size: 16px; margin: 0 8px; border: none; border-radius: 8px; cursor: pointer; background: #4caf50; color: white; }
+    button:disabled { background: #666; cursor: not-allowed; }
+    .status { text-align: center; font-size: 18px; margin: 10px 0; }
+    .players { display: flex; justify-content: space-around; margin-bottom: 20px; }
+    .player { background: rgba(0,0,0,0.3); padding: 10px 15px; border-radius: 10px; text-align: center; min-width: 100px; }
+    .player.active { background: #ffd700; color: black; font-weight: bold; }
+    .trick { text-align: center; min-height: 120px; margin: 20px 0; }
+    .join { text-align: center; padding: 50px; }
+    input { padding: 10px; font-size: 16px; margin: 5px; border-radius: 6px; border: none; }
+    .error { color: #ff6b6b; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    function cardKey(c) { return c.rank + c.suit; }
+
+    function App() {
+      const [socket, setSocket] = useState(null);
+      const [room, setRoom] = useState('');
+      const [name, setName] = useState('');
+      const [joined, setJoined] = useState(false);
+      const [players, setPlayers] = useState([]);
+      const [playerCount, setPlayerCount] = useState(0);
+      const [hand, setHand] = useState([]);
+      const [selected, setSelected] = useState([]);
+      const [currentPlayer, setCurrentPlayer] = useState(0);
+      const [myIdx, setMyIdx] = useState(-1);
+      const [currentPlay, setCurrentPlay] = useState(null);
+      const [cardCounts, setCardCounts] = useState([13,13,13,13]);
+      const [message, setMessage] = useState('Enter room code and your name');
+      const [error, setError] = useState('');
+      const [winner, setWinner] = useState(null);
+      const [names, setNames] = useState([]);
+
+      useEffect(() => {
+        const s = io();
+        setSocket(s);
+
+        s.on('players', (names, count) => {
+          setPlayers(names);
+          setPlayerCount(count);
+          setMessage(`${count}/4 players joined`);
+        });
+
+        s.on('yourIndex', idx => setMyIdx(idx));
+
+        s.on('deal', (cards, starter, allNames) => {
+          setHand(cards.sort((a,b) => a.value - b.value || a.suitValue - b.suitValue));
+          setCurrentPlayer(starter);
+          setNames(allNames);
+          setMessage(allNames[starter] + ' starts (must play 3♣)');
+        });
+
+        s.on('start', (starter, allNames) => {
+          setNames(allNames);
+          setCurrentPlayer(starter);
+        });
+
+        s.on('played', (play, next, counts) => {
+          setCurrentPlay(play);
+          setCurrentPlayer(next);
+          setCardCounts(counts);
+          setSelected([]);
+          setMessage(names[play.player] + ' played ' + play.cards.map(cardKey).join(' '));
+        });
+
+        s.on('passed', (next, passes, newLead) => {
+          setCurrentPlayer(next);
+          if (newLead) {
+            setCurrentPlay(null);
+            setMessage('New lead!');
+          } else {
+            setMessage('Passed');
+          }
+        });
+
+        s.on('win', (idx, allNames) => {
+          setWinner(idx);
+          setMessage(allNames[idx] + ' wins!');
+        });
+
+        s.on('error', msg => setError(msg));
+
+        return () => s.disconnect();
+      }, [name]);
+
+      const join = () => {
+        if (!room || !name) return setError('Enter room and name');
+        socket.emit('join', room.toUpperCase(), name);
+        setJoined(true);
+        setError('');
+      };
+
+      const toggle = (card) => {
+        const k = cardKey(card);
+        setSelected(prev => prev.includes(k) ? prev.filter(x => x !== k) : [...prev, k]);
+      };
+
+      const play = () => {
+        if (selected.length === 0) return;
+        socket.emit('play', selected);
+        setError('');
+      };
+
+      const pass = () => socket.emit('pass');
+
+      if (!joined) {
+        return (
+          <div className="join">
+            <h1>Pusoy Dos Online</h1>
+            <p>4-player Filipino Big Two / Pusoy Dos</p>
+            <input placeholder="Room code (e.g. FRIENDS)" value={room} onChange={e => setRoom(e.target.value.toUpperCase())} />
+            <input placeholder="Your name" value={name} onChange={e => setName(e.target.value)} />
+            <br /><br />
+            <button onClick={join}>Join / Create Room</button>
+            {error && <p className="error">{error}</p>}
+            <p style={{marginTop:30, fontSize:14, opacity:0.8}}>Share the same room code with 3 friends. First play must include the 3 of Clubs.</p>
+          </div>
+        );
+      }
+
+      const isMyTurn = myIdx === currentPlayer && winner === null;
+
+      return (
+        <div className="container">
+          <h2>Room: {room} — {playerCount}/4</h2>
+          <div className="players">
+            {names.map((n, i) => (
+              <div key={i} className={`player ${i === currentPlayer ? 'active' : ''}`}>
+                {n}<br />{cardCounts[i]} cards
+              </div>
+            ))}
+          </div>
+
+          <div className="table">
+            <div className="trick">
+              {currentPlay ? (
+                <div>
+                  <div>Current play by {names[currentPlay.player]}:</div>
+                  <div className="hand">
+                    {currentPlay.cards.map(c => (
+                      <div key={cardKey(c)} className={`card ${c.suit === '♥' || c.suit === '♦' ? 'red' : ''}`}>
+                        {c.rank}<br />{c.suit}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : <div>Lead any combination (first must include 3♣)</div>}
+            </div>
+
+            <div className="status">{message} {isMyTurn && <strong> — YOUR TURN</strong>}</div>
+            {error && <div className="error" style={{textAlign:'center'}}>{error}</div>}
+
+            <div className="controls">
+              <button onClick={play} disabled={!isMyTurn || selected.length === 0}>Play Selected</button>
+              <button onClick={pass} disabled={!isMyTurn || !currentPlay}>Pass</button>
+            </div>
+
+            <div style={{textAlign:'center', marginTop:10}}>Your hand ({hand.length}):</div>
+            <div className="hand">
+              {hand.map(c => (
+                <div
+                  key={cardKey(c)}
+                  className={`card ${selected.includes(cardKey(c)) ? 'selected' : ''} ${c.suit === '♥' || c.suit === '♦' ? 'red' : ''}`}
+                  onClick={() => isMyTurn && toggle(c)}
+                >
+                  {c.rank}<br />{c.suit}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {winner !== null && (
+            <div style={{textAlign:'center', marginTop:20, fontSize:24}}>
+              🎉 {names[winner]} wins the round!
+              <br /><br />
+              <button onClick={() => window.location.reload()}>Play Again (new room or rejoin)</button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
